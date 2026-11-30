@@ -1,5 +1,5 @@
 /*
-This CUDA C program is a 1D linear advection equation solver using finite differences. 
+This CUDA C program is a 1D advection equation solver using finite differences. 
 
 ParallelCodes Copyright (C) 2026 Jose Miguel Mantas Ruiz (jmmantas@ugr.es)
 
@@ -23,12 +23,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <string.h>
 #include <time.h>
 #include <math.h>
+#include <cmath>
+#include <vector>
+
+#include "matplotlibcpp.h" 
+
+
+namespace plt = matplotlibcpp;
+
 
 using namespace std;
 
 #define index(i) i+1
 // Blocksize
-#define  BLOCKSIZE 64
+#define  BLOCKSIZE 256
 
 
 //*************************************************
@@ -58,31 +66,36 @@ __global__ void warm_up_gpu(){
 
 
 //*************************************************
-// VERSION OF THE FD UPDATE USING ONLY GLOBAL MEMORY     
+// CUDA VERSION OF THE FD UPDATE   (only global memory)   
 // ************************************************
-__global__ void FD_kernel1(float * d_phi, 
+__global__ void FD_Kernel_Update(float * d_phi, 
                            float * d_phi_new, 
                            float cu, int n)
   { 
     int i=threadIdx.x+blockDim.x*blockIdx.x+1;
+    
+    const float phi_ip1 = d_phi[i+1];
+    const float phi_im1 = d_phi[i-1];	     
 
-    // Inner point update
+     // Inner point update
     if (i<n+2)
-      d_phi_new[i]=0.5*((d_phi[i+1]+d_phi[i-1])
-                   -cu*(d_phi[i+1]-d_phi[i-1]));         
+      d_phi_new[i]=0.5*( (phi_ip1+phi_im1)-cu*(phi_ip1-phi_im1) );         
 
     // Boundary Conditions
     if (i==1)    d_phi_new[0]=d_phi_new[1];
     if (i==n+1)  d_phi_new[n+2]=d_phi_new[n+1];
+
+
   }
 
-  
+
 
 //*************************************************
-// TILING VERSION  (USING A SHARED MEMORY ARRAY) OF THE FD UPDATE   
+// CUDA VERSION OF THE FD UPDATE (using shared memory)   
 // ************************************************
-__global__ void FD_kernel2(float * d_phi, float * d_phi_new, 
-                                  float cu, int n)
+__global__ void FD_Kernel_Update_ShMem(float * d_phi, 
+                           float * d_phi_new, 
+                           float cu, int n)
   { 
     int li=threadIdx.x+1;   //local index in shared memory vector
     int gi=   blockDim.x*blockIdx.x+threadIdx.x+1; // global memory index
@@ -122,6 +135,29 @@ __global__ void FD_kernel2(float * d_phi, float * d_phi_new,
 
 
 
+
+  
+//*************************************************
+// CPU VERSION OF THE FD UPDATE     
+// ************************************************
+void FD_Update(float * phi, float * phi_new, float cu, int n){
+
+  float phi_ip1, phi_im1;    
+  for(int i=0;i<=n;i++){
+    phi_ip1 = phi[index(i+1)];
+    phi_im1 = phi[index(i-1)];	
+    // Lax-Friedrichs scheme
+    phi_new[index(i)]=0.5*((phi_ip1+phi_im1)-cu*(phi_ip1-phi_im1));
+  }  
+
+  // Impose Boundary Conditions
+  phi_new[index(-1)] =phi_new[index(0)];
+  phi_new[index(n+1)]=phi_new[index(n)];
+  
+}
+
+
+
 //******************************
 //**** MAIN FUNCTION ***********
 int main(int argc, char* argv[]) 
@@ -148,20 +184,20 @@ int main(int argc, char* argv[])
  // Warm up GPU
   warm_up_gpu<<<(n+BLOCKSIZE-1)/BLOCKSIZE, BLOCKSIZE>>>();
 
+  
   // Domain size (periodic) 
   float l=10.0;
   // Spatial step
   float dx = l/n;
   // Advecting velocity
   float u=1.0;
-  
   //Timestep size
   float dt=0.8*u*dx;
-  float tend=2.5;
+  float tend=3.0;
   // Courant number
   float cu = u*dt/dx;
 
- 
+  
   //Number of steps to take
   int nsteps = (int) ceil(tend/dt);
   
@@ -169,6 +205,8 @@ int main(int argc, char* argv[])
   cout<<endl;
   cout<< "Number of time steps="<<nsteps<<endl;
   cout<<"****************************************************************************************"<<endl<<endl;
+  
+
   
   //Mesh Definition    blockDim.x*blockIdx.x
   float * phi    =new float[n+3];
@@ -185,10 +223,17 @@ int main(int argc, char* argv[])
    // Gaussian 
    phi[index(i)]= (1.0/(2.0*M_PI*0.16))*exp(-0.5*(pow((xx[i]-0.5),2)/0.01));
    }
-   
+
+  // Impose Boundary Conditions
+  phi[index(-1)] =phi[index(0)];
+  phi[index(n+1)]=phi[index(n)];
+
+  
+  cout<< "Starting GPU PHASE"<<endl;
   //**************************
   // GPU phase  
   //**************************  
+
   int size=(n+3)*sizeof(float);
  
   // Allocation in device mem. for d_phi
@@ -208,6 +253,7 @@ int main(int argc, char* argv[])
   // Copy phi values to device memory
   checkCuda(cudaMemcpy(d_phi,phi,size,cudaMemcpyHostToDevice));
 
+
   // *******************
   // Time Step Iteration
   // *******************
@@ -215,7 +261,7 @@ int main(int argc, char* argv[])
     int blocksPerGrid =(int) ceil((float)(n+1)/BLOCKSIZE);
 
     // ********* Kernel Launch ************************************
-    FD_kernel1<<<blocksPerGrid, BLOCKSIZE >>> (d_phi, d_phi_new, cu, n);
+    FD_Kernel_Update<<<blocksPerGrid, BLOCKSIZE >>> (d_phi, d_phi_new, cu, n);
     // ************************************************************
 
     checkCuda(cudaGetLastError());
@@ -231,23 +277,18 @@ int main(int argc, char* argv[])
   checkCuda(cudaFree(d_phi_new));
 
 
-  //**************************
-  // CPU phase  
-  //**************************    
-  double  t1cpu=clock();   
+//**************************
+// CPU phase  
+//**************************    
+double  t1cpu=clock();   
 
-  for(int k=0;k<nsteps;k++){ 
-    // Impose Boundary Conditions
-    phi[index(-1)] =phi[index(0)];
-    phi[index(n+1)]=phi[index(n)];
-    for(int i=0;i<=n;i++){
-	    float phi_ip1 = phi[index(i+1)];
-	    float phi_im1 = phi[index(i-1)];	       	       
-	    //Lax-Friedrichs
-	    phi_new[index(i)]=0.5*((phi_ip1+phi_im1)-cu*(phi_ip1-phi_im1));
-    }	    
-    swap(phi,phi_new);
-  }
+// Impose Boundary Conditions to phi (initially)
+phi[index(-1)]  = phi[index(0)];
+phi[index(n+1)] = phi[index(n)];
+for(int k=0;k<nsteps;k++){ 
+  FD_Update(phi, phi_new, cu, n);
+  swap(phi,phi_new);
+}
    
 double Tcpu=clock();
 Tcpu=(Tcpu-t1cpu)/CLOCKS_PER_SEC;
@@ -275,14 +316,64 @@ if (passed)
 else 
   cout<<"ERROR IN TEST !!!"<<endl;
      
+    
 cout<<endl; 
 cout<< "Speedup (T_CPU/T_GPU)= "<<Tcpu/Tgpu<<endl<<endl;
+
+ 
+vector<float> v_x(n+1, 0.0);
+vector<float> vphi_0(n+1, 0.0);
+vector<float> vphi_sol(n+1, 0.0);
+vector<float> vphi_f(n+1, 0.0);
+vector<float> vphi_f_GPU(n+1, 0.0);
+
+float xx2[n+1];
+// ***************************************
+// ** Plotting results using matplotlibcpp
+// ***************************************
+for(int i=0;i<=n;i++){
+  v_x[i]=xx[i];
+  // Initial values for u--> Sin funtion 
+  vphi_0[i] =  (1.0/(2.0*M_PI*0.16))*exp(-0.5*(pow((xx[i]-0.5),2)/0.01));
+  xx2[i]=xx[i]-u*tend;
+  //vphi_sol[i] =(1.0/(2.0*M_PI*0.16))*exp(-0.5*(pow((xx2[i]-0.5),2)/0.01));
+  vphi_f[i] = phi[index(i)];
+  vphi_f_GPU[i] = phi_GPU[index(i)];
+  //cout<<"i= "<<i<<"  x= "<<v_x[i]<<"  u0= "<<vu_0[i]<<"  u_sol= "<<vu_sol[i]<<"  u_f_CPU= "<<vu_f[i]<<"  u_f_GPU= "<<vu_f_GPU[i]<<endl;
+}       
+ 
+
+plt::figure_size(800, 600);
+
+
+// Graficar estado inicial y estado final
+plt::plot(v_x, vphi_0, {{"label", "Initial value (t=0)"}});
+plt::plot(v_x, vphi_f,{{"label", "CPU Final value (t=" + to_string(tend)+")"}});
+plt::plot(v_x, vphi_f_GPU, {{"label", "GPU Final value (t=" + to_string(tend)+")"}});
+//plt::plot(v_x, vphi_sol,     {{"label", "Solution (t=tend)"        }});
+
+
+plt::title("Simple 1D Advection Simulation");
+plt::xlabel("Position x");
+plt::ylabel("u(x)");
+//plt::xlim(0.0, 1.0);
+//plt::ylim(-1.1, 1.1);
+plt::legend();
+plt::grid(true);
+
+// Guardar imagen y mostrar ventana
+plt::save("./advection1d.pdf");
+std::cout << "Image saved as 'advection1d.pdf'" << std::endl;
+
+
+// Mostrar la ventana interactiva de Matplotlib
+plt::show();
+  
+
 
 free(phi);
 free(phi_new);
 free(phi_GPU);
-
-
 
  
 return 0;
