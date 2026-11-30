@@ -17,7 +17,7 @@ PYTHON_LINK_FLAGS2       :=$(shell python3-config --includes --ldflags --embed)
 
 
 ${OBJ}:${SRC}
-	nvcc -I$(NUMPY_INCLUDE_DIR) -I$(PYTHON_INCLUDE_DIR)  -O3 -m64 -std=c++11 -Wno-deprecated-gpu-targets  $(PYTHON_LINK_FLAGS2)   ${SRC} -o ${OBJ}
+	nvcc -I$(NUMPY_INCLUDE_DIR) -I$(PYTHON_INCLUDE_DIR)   -O3 -m64 -std=c++11 -Wno-deprecated-gpu-targets -Wno-deprecated-declarations -diag-suppress 550 $(PYTHON_LINK_FLAGS2)   ${SRC} -o ${OBJ}
 
 clean: 
 	rm ${OBJ} *.o *~ ${OBJ}.pdf
