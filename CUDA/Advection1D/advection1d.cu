@@ -229,19 +229,23 @@ int main(int argc, char* argv[])
   phi[index(n+1)]=phi[index(n)];
 
   
-  cout<< "Starting GPU PHASE"<<endl;
+
   //**************************
   // GPU phase  
   //**************************  
 
-  int size=(n+3)*sizeof(float);
- 
+  cout<< "Starting CPU-GPU PHASE"<<endl;
+  cout<<"........................................"<<endl;  
+  
+  int size=(n+3)*sizeof(float); 
   // Allocation in device mem. for d_phi
   float * d_phi=NULL;
   checkCuda(cudaMalloc((void **) &d_phi, size)); 
   // Allocation in device mem. for d_phi_new
   float * d_phi_new=NULL;
   checkCuda(cudaMalloc((void **) &d_phi_new, size));
+
+  
 
   // Take initial time
   double  t1=clock();
@@ -273,6 +277,8 @@ int main(int argc, char* argv[])
   double Tgpu=clock();
   Tgpu=(Tgpu-t1)/CLOCKS_PER_SEC;
 
+  cout<< "Ending CPU-GPU PHASE"<<endl;
+
   checkCuda(cudaFree(d_phi));
   checkCuda(cudaFree(d_phi_new));
 
@@ -280,6 +286,11 @@ int main(int argc, char* argv[])
 //**************************
 // CPU phase  
 //**************************    
+cout<<"****************************************"<<endl<<endl;  
+
+cout<< "Starting CPU-only PHASE"<<endl;
+cout<<"........................................"<<endl;
+
 double  t1cpu=clock();   
 
 // Impose Boundary Conditions to phi (initially)
@@ -293,19 +304,20 @@ for(int k=0;k<nsteps;k++){
 double Tcpu=clock();
 Tcpu=(Tcpu-t1cpu)/CLOCKS_PER_SEC;
 
+cout<< "Ending CPU-only PHASE"<<endl;
+
 cout<<endl;
-cout<< "GPU Time= "<<Tgpu<<endl<<endl;
-cout<< "CPU Time= "<<Tcpu<<endl<<endl;
 
-//**************************
+//**************************************
 // CPU-GPU comparison and error checking 
-//**************************     
+//**************************************     
 
+const float epsilon=1.0e-4;
 int passed=1;
 int i=0;
 while (passed && i<n){
   double diff=fabs((double)phi_GPU[index(i)]-(double)phi[index(i)]);
-  if (diff>1.0e-4) { 
+  if (diff>epsilon) { 
     passed=0; 
     cout <<"HIGH ERROR IN POINT "<<i<< ":  "<<diff<<endl;}
     i++;
@@ -318,6 +330,11 @@ else
      
     
 cout<<endl; 
+
+cout<< "CPU-GPU Time= "<<Tgpu<<endl<<endl;
+
+cout<< "CPU Time= "<<Tcpu<<endl<<endl;
+
 cout<< "Speedup (T_CPU/T_GPU)= "<<Tcpu/Tgpu<<endl<<endl;
 
  
@@ -343,8 +360,10 @@ for(int i=0;i<=n;i++){
 }       
  
 
-plt::figure_size(800, 600);
+plt::backend("Agg");   
 
+plt::figure_size(800, 600);
+plt::rcparams({{"legend.loc", "upper left"}});
 
 // Graficar estado inicial y estado final
 plt::plot(v_x, vphi_0, {{"label", "Initial value (t=0)"}});
@@ -356,8 +375,6 @@ plt::plot(v_x, vphi_f_GPU, {{"label", "GPU Final value (t=" + to_string(tend)+")
 plt::title("Simple 1D Advection Simulation");
 plt::xlabel("Position x");
 plt::ylabel("u(x)");
-//plt::xlim(0.0, 1.0);
-//plt::ylim(-1.1, 1.1);
 plt::legend();
 plt::grid(true);
 
@@ -367,7 +384,7 @@ std::cout << "Image saved as 'advection1d.pdf'" << std::endl;
 
 
 // Mostrar la ventana interactiva de Matplotlib
-plt::show();
+//plt::show();
   
 
 
